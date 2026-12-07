@@ -43,8 +43,19 @@ def dedupe(db, series_id: int) -> list[tuple[Polygon, str, str]]:
         .all()
     )
 
+    # A freshly assigned instance must out-rank every instance that already
+    # exists anywhere in the series -- not just the ones scanned so far --
+    # or it can collide with a legitimate occurrence that only comes up
+    # later in frame/id order (a prior version of this script picked
+    # "current max + 1" using the running max, which a not-yet-visited row
+    # could still equal).
+    global_max_instance: dict[int, int] = defaultdict(int)
+    for row in rows:
+        class_id, instance = divmod(int(row.label), 1000)
+        global_max_instance[class_id] = max(global_max_instance[class_id], instance)
+
     used: dict[int, set[int]] = defaultdict(set)
-    max_instance: dict[int, int] = defaultdict(int)
+    next_free_instance: dict[int, int] = dict(global_max_instance)
     changes: list[tuple[Polygon, str, str]] = []
 
     for row in rows:
@@ -53,14 +64,10 @@ def dedupe(db, series_id: int) -> list[tuple[Polygon, str, str]]:
 
         if instance not in used[class_id]:
             used[class_id].add(instance)
-            max_instance[class_id] = max(max_instance[class_id], instance)
             continue
 
-        max_instance[class_id] += 1
-        new_instance = max_instance[class_id]
-        while new_instance in used[class_id]:  # pragma: no cover -- defensive
-            new_instance += 1
-            max_instance[class_id] = new_instance
+        next_free_instance[class_id] += 1
+        new_instance = next_free_instance[class_id]
         used[class_id].add(new_instance)
         new_label = str(class_id * 1000 + new_instance)
         changes.append((row, row.label, new_label))
