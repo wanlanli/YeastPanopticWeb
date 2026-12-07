@@ -17,6 +17,12 @@ class PolygonCreate(BaseModel):
 class PolygonUpdate(BaseModel):
     points: list[list[float]] | None = None
     label: str | None = None
+    # When set (e.g. "change cell type"), the backend assigns the label
+    # itself via the same collision-free scheme PolygonCreate uses --
+    # otherwise two objects in different classes that happened to share an
+    # instance number collide the moment one is reclassified into the
+    # other's class. Takes precedence over `label`.
+    class_id: int | None = None
 
 
 class PolygonOut(BaseModel):

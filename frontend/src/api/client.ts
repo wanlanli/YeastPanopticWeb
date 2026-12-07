@@ -137,11 +137,15 @@ export const api = {
     }),
   updatePolygon: (
     polygonId: number,
-    updates: { points?: [number, number][]; label?: string },
+    updates: { points?: [number, number][]; label?: string; classId?: number },
   ) =>
     request<PolygonAnnotation>(`/api/series/polygons/${polygonId}`, {
       method: 'PUT',
-      body: JSON.stringify(updates),
+      body: JSON.stringify({
+        points: updates.points,
+        label: updates.label,
+        class_id: updates.classId,
+      }),
     }),
   deletePolygon: (polygonId: number) =>
     request<{ ok: boolean }>(`/api/series/polygons/${polygonId}`, { method: 'DELETE' }),

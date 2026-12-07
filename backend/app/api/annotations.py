@@ -133,7 +133,9 @@ def update_polygon(
     polygon = access.require_polygon(db, polygon_id, user, visitor_session)
     if body.points is not None:
         polygon.points = body.points
-    if body.label is not None:
+    if body.class_id is not None:
+        polygon.label = _next_label_for_class(db, polygon.series_id, body.class_id)
+    elif body.label is not None:
         polygon.label = body.label
     db.commit()
     db.refresh(polygon)

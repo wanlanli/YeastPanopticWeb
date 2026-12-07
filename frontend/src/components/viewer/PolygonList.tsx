@@ -75,11 +75,12 @@ export function PolygonList() {
   }
 
   async function handleChangeType(p: PolygonAnnotation, newClassId: number) {
-    const currentClassId = classFromLabel(p.label);
-    const instance = currentClassId !== null ? Number(p.label) - currentClassId * 1000 : 1;
-    const newLabel = String(newClassId * 1000 + (Number.isFinite(instance) ? instance : 1));
-    if (newLabel === p.label) return;
-    const updated = await api.updatePolygon(p.id, { label: newLabel });
+    if (classFromLabel(p.label) === newClassId) return;
+    // Let the backend assign the new label (same collision-free scheme as
+    // creating a polygon) -- recomputing `newClassId*1000 + instance`
+    // here would reuse the old instance number under the new class, which
+    // can already belong to a different object there.
+    const updated = await api.updatePolygon(p.id, { classId: newClassId });
     upsertPolygon(updated);
     pushAction({
       type: 'update',
