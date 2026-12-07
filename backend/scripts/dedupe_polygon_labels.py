@@ -24,6 +24,7 @@ import argparse
 import shutil
 import sys
 from collections import defaultdict
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -82,7 +83,11 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.apply and DATABASE_URL.startswith("sqlite"):
-        backup = Path(str(DB_PATH) + ".bak-before-dedupe")
+        # Timestamped, not a fixed name -- a fixed name would get silently
+        # overwritten by a second --apply run (e.g. a follow-up fix),
+        # destroying the one backup that had the truly original data.
+        stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+        backup = Path(f"{DB_PATH}.bak-before-dedupe-{stamp}")
         shutil.copy2(DB_PATH, backup)
         print(f"Backed up {DB_PATH} -> {backup}")
 
