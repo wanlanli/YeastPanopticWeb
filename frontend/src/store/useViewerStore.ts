@@ -49,6 +49,14 @@ interface ViewerState {
   tool: Tool;
   polygons: PolygonAnnotation[];
   selectedPolygonId: number | null;
+  /** True only when `selectedPolygonId` was set by a deliberate click/tap
+   * on the polygon (or picking it from the list), not by the Select
+   * tool's hover-to-select. Switching to Point Prompt only carries the
+   * selection over as a refine target (see useDraftActions.refineTarget)
+   * when this is true -- otherwise a polygon the mouse merely passed over
+   * on its way to the toolbar would silently become the refine target
+   * instead of Point Prompt creating a new polygon, its default. */
+  selectedPolygonExplicit: boolean;
   isPlaying: boolean;
 
   /** points clicked so far for a new polygon (draw tool) -- lifted out of
@@ -105,6 +113,9 @@ interface ViewerState {
   upsertPolygon: (polygon: PolygonAnnotation) => void;
   removePolygon: (id: number) => void;
   setSelectedPolygonId: (id: number | null) => void;
+  /** Selects a polygon the user deliberately clicked (not just hovered) --
+   * see `selectedPolygonExplicit`. */
+  setSelectedPolygonIdExplicit: (id: number) => void;
   /** select a polygon and switch to the select/edit tool in one atomic update */
   selectPolygon: (id: number) => void;
   setIsPlaying: (playing: boolean) => void;
@@ -141,6 +152,7 @@ export const useViewerStore = create<ViewerState>((set, get) => ({
   tool: 'select',
   polygons: [],
   selectedPolygonId: null,
+  selectedPolygonExplicit: false,
   isPlaying: false,
 
   draftPoints: [],
@@ -167,6 +179,7 @@ export const useViewerStore = create<ViewerState>((set, get) => ({
       viewChannel: series?.dic_channel_index ?? 0,
       polygons: [],
       selectedPolygonId: null,
+      selectedPolygonExplicit: false,
       history: [],
       future: [],
       seriesTracking: null,
@@ -180,6 +193,7 @@ export const useViewerStore = create<ViewerState>((set, get) => ({
         ? Math.max(0, Math.min(frameIndex, state.series.frame_count - 1))
         : frameIndex,
       selectedPolygonId: null,
+      selectedPolygonExplicit: false,
       history: [],
       future: [],
       framePredictionPreview: null,
@@ -187,13 +201,21 @@ export const useViewerStore = create<ViewerState>((set, get) => ({
   setViewChannel: (viewChannel) => set({ viewChannel }),
   setContrast: (vmin, vmax) => set({ vmin, vmax }),
   setTool: (tool) =>
-    set((state) => ({
-      tool,
-      // Entering point-prompt keeps whatever was selected -- that polygon
-      // becomes the refine target (its shape gets replaced on finish
-      // instead of creating a new polygon). Any other tool clears it.
-      selectedPolygonId: tool === 'point-prompt' ? state.selectedPolygonId : null,
-    })),
+    set((state) => {
+      // Entering point-prompt keeps a *deliberately* (click/tap/list)
+      // selected polygon -- it becomes the refine target (its shape gets
+      // replaced on finish instead of creating a new polygon). A polygon
+      // only hover-selected (Select tool's "hover to select") does NOT
+      // carry over, so merely passing the mouse over a cell on the way to
+      // the toolbar never turns Point Prompt's default -- create a new
+      // polygon -- into an accidental refine. Any other tool clears it.
+      const keepSelection = tool === 'point-prompt' && state.selectedPolygonExplicit;
+      return {
+        tool,
+        selectedPolygonId: keepSelection ? state.selectedPolygonId : null,
+        selectedPolygonExplicit: keepSelection ? state.selectedPolygonExplicit : false,
+      };
+    }),
   setPolygons: (polygons) => set({ polygons }),
   upsertPolygon: (polygon) =>
     set((state) => {
@@ -207,9 +229,13 @@ export const useViewerStore = create<ViewerState>((set, get) => ({
     set((state) => ({
       polygons: state.polygons.filter((p) => p.id !== id),
       selectedPolygonId: state.selectedPolygonId === id ? null : state.selectedPolygonId,
+      selectedPolygonExplicit: state.selectedPolygonId === id ? false : state.selectedPolygonExplicit,
     })),
-  setSelectedPolygonId: (selectedPolygonId) => set({ selectedPolygonId }),
-  selectPolygon: (id) => set({ tool: 'select', selectedPolygonId: id }),
+  // Hover-select (and other non-deliberate selection) -- never eligible as
+  // a Point Prompt refine target, see setTool.
+  setSelectedPolygonId: (selectedPolygonId) => set({ selectedPolygonId, selectedPolygonExplicit: false }),
+  setSelectedPolygonIdExplicit: (id) => set({ selectedPolygonId: id, selectedPolygonExplicit: true }),
+  selectPolygon: (id) => set({ tool: 'select', selectedPolygonId: id, selectedPolygonExplicit: true }),
   setIsPlaying: (isPlaying) => set({ isPlaying }),
 
   setDraftPoints: (draftPoints) => set({ draftPoints }),

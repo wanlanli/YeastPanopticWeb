@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user, get_visitor_session
@@ -16,7 +18,7 @@ from app.schemas.polygon import (
     PolygonUpdate,
     PredictResult,
 )
-from app.services import access, image_io
+from app.services import access, image_io, mask_io
 from app.services.segmentation import get_auto_model, get_model
 from app.services.segmentation.http_model import SegmentationServiceError
 
@@ -343,3 +345,119 @@ def accept_predictions(
     for polygon in created:
         db.refresh(polygon)
     return created
+
+
+@router.post("/{series_id}/import-mask")
+async def import_mask(
+    series_id: int,
+    files: list[UploadFile] = File(...),
+    user: User | None = Depends(get_current_user),
+    visitor_session: VisitorSession = Depends(get_visitor_session),
+    db: Session = Depends(get_db),
+):
+    """Imports one or more existing 2D label-mask images as this series'
+    polygon annotations -- the inverse of GET .../mask and GET .../{id}/mask
+    (see app.api.series), for re-editing masks that came from outside this
+    app or were exported from it earlier.
+
+    For a series made of separate per-frame files (folder/upload), each
+    mask file is matched to the frame it belongs to by filename (see
+    mask_io.strip_mask_suffix/match_mask_files_to_frames). A mask file that
+    doesn't match any frame, or whose size doesn't match that frame's, is
+    skipped (reported in the response) rather than failing the whole
+    upload -- unreadable filenames/sizes are expected, not exceptional.
+
+    For a series made of one multi-page TIFF stack, upload exactly one
+    mask file: a matching multi-page stack (frame-for-frame), or a single
+    page for a single-frame series.
+
+    Each matched frame's existing polygons are replaced by the objects
+    found in its mask -- see mask_io.objects_from_mask for how mask values
+    become per-object polygons and classes."""
+    series = access.require_series(db, series_id, user, visitor_session)
+    if not files:
+        raise HTTPException(400, "No files uploaded")
+
+    uploads = [(f.filename or "", await f.read()) for f in files]
+    skipped: list[dict] = []
+    frame_masks: dict = {}
+
+    if series.source_type in ("folder", "upload"):
+        frame_files = image_io.sorted_frame_files(Path(series.path))
+        frame_stems = [f.stem for f in frame_files]
+        filenames = [name for name, _ in uploads]
+        matched = mask_io.match_mask_files_to_frames(frame_stems, filenames)
+
+        for frame_index, upload_index in matched.items():
+            filename, data = uploads[upload_index]
+            try:
+                mask = mask_io.read_mask_image(data, filename)
+            except Exception as exc:
+                skipped.append({"filename": filename, "reason": f"could not read image: {exc}"})
+                continue
+            expected = image_io.frame_shape(series.source_type, series.path, frame_index)
+            if mask.shape[:2] != expected:
+                skipped.append(
+                    {
+                        "filename": filename,
+                        "reason": (
+                            f"size {mask.shape[1]}x{mask.shape[0]} doesn't match frame "
+                            f"{frame_index}'s {expected[1]}x{expected[0]}"
+                        ),
+                    }
+                )
+                continue
+            frame_masks[frame_index] = mask
+
+        matched_upload_indices = set(matched.values())
+        for i, filename in enumerate(filenames):
+            if i not in matched_upload_indices:
+                skipped.append({"filename": filename, "reason": "no matching frame filename"})
+    else:
+        if len(uploads) != 1:
+            raise HTTPException(
+                400,
+                "This series has a single source file -- upload exactly one mask file "
+                "(a matching multi-page stack, or a single mask for a single-frame series)",
+            )
+        filename, data = uploads[0]
+        try:
+            stack = mask_io.read_mask_stack(data, filename)
+        except Exception as exc:
+            raise HTTPException(400, f"Could not read mask file: {exc}") from exc
+        if len(stack) != series.frame_count:
+            raise HTTPException(400, f"Mask file has {len(stack)} frame(s), series has {series.frame_count}")
+        for frame_index, mask in enumerate(stack):
+            expected = image_io.frame_shape(series.source_type, series.path, frame_index)
+            if mask.shape[:2] != expected:
+                raise HTTPException(
+                    400,
+                    f"Frame {frame_index}: mask size {mask.shape[1]}x{mask.shape[0]} doesn't match "
+                    f"frame size {expected[1]}x{expected[0]}",
+                )
+            frame_masks[frame_index] = mask
+
+    created_count = 0
+    for frame_index, mask in frame_masks.items():
+        objects = mask_io.objects_from_mask(mask)
+        db.query(Polygon).filter(Polygon.series_id == series_id, Polygon.frame_index == frame_index).delete()
+        for obj in objects:
+            label = _next_label_for_class(db, series_id, obj["class_id"])
+            db.add(
+                Polygon(
+                    series_id=series_id,
+                    frame_index=frame_index,
+                    points=obj["points"],
+                    label=label,
+                    source="model",
+                )
+            )
+            db.flush()  # so the next object's _next_label_for_class sees it
+        created_count += len(objects)
+
+    db.commit()
+    return {
+        "imported_frames": sorted(frame_masks.keys()),
+        "objects_created": created_count,
+        "skipped": skipped,
+    }

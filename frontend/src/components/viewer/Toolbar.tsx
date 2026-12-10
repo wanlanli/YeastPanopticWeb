@@ -17,6 +17,7 @@ import {
   Trash,
   Trash2,
   Undo2,
+  Upload,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -122,6 +123,8 @@ export function Toolbar() {
   const markSaved = useViewerStore((s) => s.markSaved);
   const [justSaved, setJustSaved] = useState(false);
   const [autoSegmenting, setAutoSegmenting] = useState(false);
+  const [importingMask, setImportingMask] = useState(false);
+  const importMaskInputRef = useRef<HTMLInputElement>(null);
   const [batchRunning, setBatchRunning] = useState(false);
   const [batchProgress, setBatchProgress] = useState<{ done: number; total: number; startedAt: number } | null>(
     null,
@@ -372,6 +375,44 @@ export function Toolbar() {
     setPolygons([]);
   }
 
+  /** Imports one or more existing label-mask images/stacks as polygons --
+   * see app.api.annotations.import_mask. Each mask file is matched to its
+   * frame by filename (a file the backend can't match, or whose size
+   * doesn't fit, is skipped rather than failing the whole import -- see
+   * the "skipped" summary), so this always resolves rather than erroring
+   * out over one bad file. Replaces the matched frame(s)' existing
+   * polygons, so it isn't wired into undo/redo (same as Clear Movie). */
+  async function handleImportMask(files: FileList | File[] | null) {
+    if (!series || !files || files.length === 0) return;
+    if (
+      !window.confirm(
+        "Import mask(s)? Each matched frame's current polygons will be replaced by the objects found in its mask.",
+      )
+    ) {
+      if (importMaskInputRef.current) importMaskInputRef.current.value = '';
+      return;
+    }
+    setImportingMask(true);
+    try {
+      const result = await api.importMask(series.id, files);
+      if (result.imported_frames.includes(frameIndex)) {
+        setPolygons(await api.listPolygons(series.id, frameIndex));
+      }
+      const parts = [
+        `Imported ${result.objects_created} object(s) across ${result.imported_frames.length} frame(s)`,
+      ];
+      if (result.skipped.length > 0) {
+        parts.push(`skipped: ${result.skipped.map((s) => s.filename).join(', ')}`);
+      }
+      showSegmentError(parts.join(' — '));
+    } catch (err) {
+      showSegmentError(err instanceof Error ? err.message : 'Mask import failed');
+    } finally {
+      setImportingMask(false);
+      if (importMaskInputRef.current) importMaskInputRef.current.value = '';
+    }
+  }
+
   return (
     <>
       <div className="toolbar">
@@ -577,6 +618,21 @@ export function Toolbar() {
             title="Clear Movie — delete all polygons across every frame of this series"
             className="toolbar-danger-btn"
             onClick={handleClearMovie}
+          />
+          <input
+            ref={importMaskInputRef}
+            type="file"
+            multiple
+            accept=".tif,.tiff,.png,.jpg,.jpeg"
+            style={{ display: 'none' }}
+            onChange={(e) => handleImportMask(e.target.files)}
+          />
+          <IconButton
+            icon={Upload}
+            label="Import Mask"
+            title="Import Mask — upload existing label-mask image(s) (e.g. a previously exported *_mask.tif) and import their objects as this series' polygons, replacing the matched frame(s)' current ones"
+            onClick={() => importMaskInputRef.current?.click()}
+            disabled={importingMask}
           />
           <a
             className="toolbar-link-btn toolbar-icon-btn"

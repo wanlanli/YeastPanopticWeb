@@ -16,7 +16,14 @@ interface Props {
   /** false while a cut/reshape or candidate pick is in progress (on any
    * polygon), so hovering elsewhere can't switch selection mid-edit */
   hoverSelectEnabled: boolean;
+  /** hover-select (Select tool only) -- a quick way to make a polygon's
+   * vertex handles available without clicking first. Not eligible as a
+   * Point Prompt refine target -- see onExplicitSelect. */
   onSelect: () => void;
+  /** a deliberate click/tap on this polygon's fill/edge (as opposed to a
+   * mere hover) -- the only kind of selection Point Prompt carries over as
+   * a refine target. */
+  onExplicitSelect: () => void;
   /** called continuously while dragging, for smooth local feedback */
   onChangePoints: (points: [number, number][]) => void;
   /** called once an edit is finished (drag end, insert, delete) — persist to backend here */
@@ -51,6 +58,7 @@ export function PolygonLayer({
   reshaping,
   hoverSelectEnabled,
   onSelect,
+  onExplicitSelect,
   onChangePoints,
   onCommitPoints,
   onVertexClick,
@@ -83,7 +91,7 @@ export function PolygonLayer({
     // right-click on a polygon (e.g. to add a point-prompt exclude point
     // nearby) would also select/reshape it via this unfiltered handler.
     if (e.evt.button !== 0) return;
-    onSelect();
+    onExplicitSelect();
     if (!reshaping) return; // plain clicks on the fill/edge don't insert points -- too easy to miss-click
     const stage = e.target.getStage();
     const group = e.target.getParent();
@@ -112,7 +120,7 @@ export function PolygonLayer({
         strokeWidth={2 / scale}
         listening={interactive}
         onClick={handlePolygonClick}
-        onTap={onSelect}
+        onTap={onExplicitSelect}
         onContextMenu={handlePolygonContextMenu}
         onMouseEnter={() => {
           if (hoverSelectEnabled && !isSelected) onSelect();

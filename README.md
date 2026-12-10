@@ -122,6 +122,25 @@ PANOPTIC_SERVICE_URL=http://localhost:8200 \
 uvicorn app.main:app --reload --port 8000
 ```
 
+#### Tests
+
+```
+cd backend
+pip install -r requirements-test.txt
+pytest
+```
+
+Runs against an isolated temp SQLite DB and temp upload/quant directories
+(never `backend/storage/`) and against the classical-CV placeholder
+segmentation models (never a real SAM/panoptic HTTP service) -- safe to run
+anytime, no services need to be running. Quantification tests that need the
+real CellMate library pick up `CELLMATE_PATH` from the repo-root `.env` and
+skip themselves automatically wherever that isn't set up.
+
+Re-run the whole suite after any change that touches more than one or two
+lines, especially in `app/api/` or `app/services/` -- it's the fastest way
+to catch a regression before it reaches the running app.
+
 #### Sample project
 
 If `sample_data/yeast_demo/` (gitignored -- local test fixtures, not
@@ -142,6 +161,22 @@ npm run dev
 
 Open http://localhost:5173. The dev server proxies `/api` to
 `http://localhost:8000`.
+
+#### Tests
+
+```
+cd frontend
+npm install
+npm run test
+```
+
+Runs the Vitest + React Testing Library suite (store logic, `api/client.ts`,
+and component/page interactions such as tool switching, mask import, and
+series upload) in jsdom -- no backend or browser needs to be running.
+Components that render a canvas (`ImageCanvas`, via react-konva, which jsdom
+can't support) are stubbed out in page-level tests so they can still exercise
+everything else on the page. Re-run after any change to `src/store/`,
+`src/api/client.ts`, or a viewer component's interaction logic.
 
 ## Trying it out
 

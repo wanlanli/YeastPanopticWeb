@@ -10,6 +10,7 @@ import type {
   SegmentSettings,
   Series,
   SeriesTrackingMap,
+  ImportMaskResult,
   TrackingTree,
   TsneResult,
   User,
@@ -30,6 +31,33 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     return res.json() as Promise<T>;
   }
   return undefined as T;
+}
+
+/** Like `request`, but over XMLHttpRequest instead of fetch so upload
+ * progress (fetch has no portable way to observe this) can be reported --
+ * for a large/slow upload (e.g. a big multi-frame TIFF), so the UI can
+ * show real progress instead of just sitting there looking frozen. */
+function requestWithProgress<T>(path: string, body: FormData, onProgress: (fraction: number) => void): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', path);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress(e.loaded / e.total);
+    };
+    xhr.onload = () => {
+      if (xhr.status < 200 || xhr.status >= 300) {
+        reject(new Error(`${xhr.status} ${xhr.statusText}: ${xhr.responseText || xhr.statusText}`));
+        return;
+      }
+      try {
+        resolve(xhr.responseText ? (JSON.parse(xhr.responseText) as T) : (undefined as T));
+      } catch (err) {
+        reject(err);
+      }
+    };
+    xhr.onerror = () => reject(new Error('Network error during upload'));
+    xhr.send(body);
+  });
 }
 
 function segmentSettingsToParams(settings?: SegmentSettings): URLSearchParams {
@@ -76,12 +104,20 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ project_id: projectId, name, path }),
     }),
-  uploadSeries: (projectId: number, name: string, files: FileList | File[]) => {
+  uploadSeries: (
+    projectId: number,
+    name: string,
+    files: FileList | File[],
+    onProgress?: (fraction: number) => void,
+  ) => {
     const form = new FormData();
     form.append('project_id', String(projectId));
     form.append('name', name);
     Array.from(files).forEach((f) => form.append('files', f));
-    return request<Series>('/api/series/upload', { method: 'POST', body: form });
+    if (!onProgress) {
+      return request<Series>('/api/series/upload', { method: 'POST', body: form });
+    }
+    return requestWithProgress<Series>('/api/series/upload', form, onProgress);
   },
   frameUrl: (seriesId: number, frameIndex: number, vmin?: number, vmax?: number, channel?: number) => {
     const params = new URLSearchParams();
@@ -212,6 +248,19 @@ export const api = {
         keep_border: settings.keepBorderCells,
       }),
     }),
+  /** Uploads one or more existing label-mask images/stacks and imports each
+   * matched frame's objects as polygons (replacing that frame's current
+   * polygons) -- the inverse of frameMaskUrl/seriesMaskUrl. See
+   * app.api.annotations.import_mask for how mask files are matched to
+   * frames and skipped when they can't be interpreted. */
+  importMask: (seriesId: number, files: FileList | File[]) => {
+    const form = new FormData();
+    Array.from(files).forEach((f) => form.append('files', f));
+    return request<ImportMaskResult>(`/api/series/${seriesId}/import-mask`, {
+      method: 'POST',
+      body: form,
+    });
+  },
 
   // Quantification
   listDatasets: (projectId: number) =>

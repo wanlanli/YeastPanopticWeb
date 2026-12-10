@@ -44,6 +44,12 @@ export interface FramePredictResult {
   predictions: FramePrediction[];
 }
 
+export interface ImportMaskResult {
+  imported_frames: number[];
+  objects_created: number;
+  skipped: { filename: string; reason: string }[];
+}
+
 export interface Series {
   id: number;
   project_id: number;

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api/client';
 import type { Series } from '../api/types';
+import { BufferBar } from '../components/viewer/BufferBar';
 import { ChannelSelector } from '../components/viewer/ChannelSelector';
 import { ContrastControls } from '../components/viewer/ContrastControls';
 import { FrameNavigator } from '../components/viewer/FrameNavigator';
@@ -20,6 +21,16 @@ export function Viewer() {
   const [newSeriesName, setNewSeriesName] = useState('');
   const [newSeriesPath, setNewSeriesPath] = useState('');
   const [busy, setBusy] = useState(false);
+  // True for the whole handleUpload call, so the progress bar below stays
+  // up through the server-side processing that follows the byte transfer,
+  // not just the transfer itself.
+  const [uploading, setUploading] = useState(false);
+  // 0-1 while a file upload's bytes are actually being sent; null once
+  // that's done (including while the server is still processing the
+  // upload, which has no progress of its own to report) -- see
+  // handleUpload. undefined is passed to BufferBar for an indeterminate
+  // bar in that case.
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const dragCounter = useRef(0);
@@ -91,9 +102,16 @@ export function Viewer() {
     if (!files || files.length === 0) return;
     const name = newSeriesName || files[0].name;
     setBusy(true);
+    setUploading(true);
+    setUploadProgress(0);
     setError(null);
     try {
-      const created = await api.uploadSeries(pid, name, files);
+      const created = await api.uploadSeries(pid, name, files, setUploadProgress);
+      // the upload itself (the progress bar above) is done -- what's left
+      // is the server reading/probing the file(s), which can itself take a
+      // while for a big stack and has no progress to report, so switch to
+      // an indeterminate bar rather than freezing it at 100%
+      setUploadProgress(null);
       await refreshSeries();
       setSeries(created);
       setNewSeriesName('');
@@ -102,6 +120,8 @@ export function Viewer() {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
+      setUploading(false);
+      setUploadProgress(null);
     }
   }
 
@@ -228,6 +248,12 @@ export function Viewer() {
                 />
                 <span className="drop-zone-hint">or drag &amp; drop files here</span>
               </div>
+              {uploading && (
+                <BufferBar
+                  label={uploadProgress === null ? 'Processing…' : `Uploading… ${Math.round(uploadProgress * 100)}%`}
+                  progress={uploadProgress ?? undefined}
+                />
+              )}
               {error && <div className="error-text">{error}</div>}
             </div>
           </>

@@ -45,6 +45,7 @@ export function ImageCanvas() {
   const upsertPolygon = useViewerStore((s) => s.upsertPolygon);
   const selectedPolygonId = useViewerStore((s) => s.selectedPolygonId);
   const setSelectedPolygonId = useViewerStore((s) => s.setSelectedPolygonId);
+  const setSelectedPolygonIdExplicit = useViewerStore((s) => s.setSelectedPolygonIdExplicit);
   const removePolygon = useViewerStore((s) => s.removePolygon);
   const draftPoints = useViewerStore((s) => s.draftPoints);
   const setDraftPoints = useViewerStore((s) => s.setDraftPoints);
@@ -560,6 +561,7 @@ export function ImageCanvas() {
                   reshaping={selectedPolygonId === poly.id && reshapeAnchor !== null}
                   hoverSelectEnabled={tool === 'select' && reshapeAnchor === null && !reshapeCandidates}
                   onSelect={() => tool === 'select' && setSelectedPolygonId(poly.id)}
+                  onExplicitSelect={() => tool === 'select' && setSelectedPolygonIdExplicit(poly.id)}
                   onChangePoints={(pts) => localChange(poly.id, pts)}
                   onCommitPoints={(pts) => commitPolygon(poly.id, pts)}
                   onVertexClick={handleVertexClick}
